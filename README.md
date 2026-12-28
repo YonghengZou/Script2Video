@@ -1,5 +1,7 @@
 # Script2Video (Douyin Daily Pipeline)
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Zero-cost daily pipeline converting **English audio + English voice script** into a **9:16 Douyin video** (`1080×1920`) with:
 - Editorial tech-magazine AI scene illustrations (**Cloudflare Workers AI `flux-1-schnell`** free tier)
 - **Option B framing:** blurred darkened vertical backdrop + sharp square artwork above center + subtle Ken Burns motion & crossfades
@@ -54,3 +56,7 @@ Create `~/Library/LaunchAgents/com.script2video.daily.plist` pointing to:
 - ProgramArguments: `["/path/to/Script2Video/.venv/bin/python", "/path/to/Script2Video/run_daily.py"]`
 - WorkingDirectory: `/path/to/Script2Video`
 - StartCalendarInterval: `{ Hour: 7, Minute: 0 }`
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
