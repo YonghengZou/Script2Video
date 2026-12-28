@@ -1,0 +1,85 @@
+# Script2Video configuration
+
+video:
+  width: 1080
+  height: 1920
+  fps: 30
+  # auto = use Apple Silicon h264_videotoolbox when available, else libx264
+  encoder: auto
+  hw_bitrate: 4500k
+  hw_intermediate_bitrate: 10M
+  crf: 20
+  preset: medium
+  audio_lufs: -14.0
+  keep_build_files: false
+  # Option B: blurred vertical backdrop + sharp square artwork slightly above center
+  framing: magazine_card
+  card_size: 960
+  card_x: 60
+  card_y: 230
+  card_border_px: 2
+  card_border_color: "#ffffff44"
+  bg_blur: 42
+  bg_brightness: 0.42
+  bg_saturation: 0.78
+  crossfade_sec: 0.45
+  # Subtle Ken Burns motion amplitude
+  zoom_amount: 0.07
+  pan_amount: 0.03
+
+subtitles:
+  # Douyin 9:16 safe zone: card occupies y=230..1190; captions sit cleanly at y=1260..1495
+  # (above bottom ~22% UI bar and clear of right ~14% icon column)
+  font_cn: "Hiragino Sans GB"
+  font_en: "Helvetica Neue"
+  cn_size: 54
+  en_size: 32
+  cn_color: "&H00FFFFFF"
+  en_color: "&H00E8DCCB"
+  outline_color: "&H000B0E14"
+  back_color: "&H78000000"
+  margin_left: 68
+  margin_right: 138
+  # Bottom edge offset from 1920px frame bottom
+  margin_bottom_cn: 535
+  margin_bottom_en: 425
+  max_en_words: 12
+  max_cue_seconds: 4.6
+  show_hook_title: true
+  hook_title_seconds: 3.5
+
+alignment:
+  provider: stable_ts
+  model: small.en
+  device: cpu
+
+llm:
+  provider: gemini
+  model: gemini-3-flash-preview
+  fallback_models:
+    - gemini-3.5-flash-lite
+    - gemini-3.1-flash-lite
+  temperature: 0.5
+  timeout_sec: 120
+
+image_gen:
+  provider: cloudflare
+  model: "@cf/black-forest-labs/flux-1-schnell"
+  steps: 6
+  concurrency: 2
+  max_retries: 3
+  timeout_sec: 90
+
+storyboard:
+  scene_min_sec: 6.5
+  scene_max_sec: 10.5
+  style_preset: >-
+    Editorial illustration with cinematic lighting, premium tech magazine aesthetic,
+    sophisticated color palette, strong visual hierarchy, clean uncluttered composition,
+    one clear focal subject, rich atmospheric depth, no text, no letters, no words, no watermarks, no UI overlays
+  negative_guidance: "Avoid text, logos, watermarks, cluttered collages, deformed hands, or low-contrast muddy lighting."
+
+paths:
+  input_dir: input
+  output_dir: output
+  logs_dir: logs

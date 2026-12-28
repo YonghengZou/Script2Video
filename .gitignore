@@ -1,0 +1,25 @@
+# Secrets (catch .env.local, .env.backup, etc., while keeping the template)
+.env
+.env.*
+!.env.example
+
+# Python / virtualenv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Daily media, outputs, temp builds, and logs
+input/*
+!input/.gitkeep
+output/*
+!output/.gitkeep
+logs/*
+!logs/.gitkeep
+_build/
+
+# macOS / local automation / editors
+.DS_Store
+*.plist
+.vscode/
+.idea/
