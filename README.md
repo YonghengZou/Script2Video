@@ -11,12 +11,27 @@ Zero-cost daily pipeline converting **English audio + English voice script** int
 
 ## Setup
 
-1. Install Python dependencies (Python 3.12 via `uv`):
+Works on **macOS, Windows, and Linux** with automatic hardware detection:
+- **Video encoder (`video.encoder: auto`):** `h264_videotoolbox` (macOS) → `h264_nvenc` (NVIDIA) → `h264_qsv` (Intel) → `h264_amf` (AMD) → `libx264` fallback.
+- **Alignment device (`alignment.device: auto`):** `cuda` when an NVIDIA GPU is available, else `cpu` (`mps` is opt-in).
+- **Fonts (`font_cn`/`font_en: auto`):** `Hiragino Sans GB`/`Helvetica Neue` (macOS), `Microsoft YaHei`/`Segoe UI` (Windows), `Noto Sans CJK SC`/`DejaVu Sans` (Linux). You can also drop a custom CJK font into `assets/fonts/` for `cover.jpg`.
+
+1. **System prerequisites:**
+   - **macOS:** `brew install ffmpeg python@3.12`
+   - **Ubuntu/Debian:** `sudo apt install ffmpeg fonts-noto-cjk`
+   - **Windows:** install FFmpeg (`winget install Gyan.FFmpeg`) and Python 3.11/3.12
+2. **Install Python dependencies:**
    ```bash
-   uv venv --python /opt/homebrew/bin/python3.12 .venv
+   # macOS / Linux (with uv)
+   uv venv --python 3.12 .venv
    uv pip install -r requirements.txt
+
+   # Windows (PowerShell)
+   python -m venv .venv
+   .venv\Scripts\pip install -r requirements.txt
    ```
-2. Fill in `.env` (copy from `.env.example`):
+   *(NVIDIA GPU users on Windows/Linux: install CUDA-enabled `torch` from https://pytorch.org/get-started/locally/ before running `alignment` on GPU.)*
+3. **Fill in `.env` (copy from `.env.example`):**
    - `GEMINI_API_KEY` — Google AI Studio free key
    - `CLOUDFLARE_API_TOKEN` — token with **Workers AI** permission
    - `CLOUDFLARE_ACCOUNT_ID` — Cloudflare Dashboard → Workers & Pages / AI → Workers AI (right sidebar)
@@ -50,12 +65,17 @@ Outputs are written to `output/YYYY-MM-DD/`:
 - `cover.jpg` — cover thumbnail with Chinese headline
 - `publish.md` — 3 title options, caption, hashtags
 
-## Optional Daily Schedule (`launchd`)
+## Optional Daily Schedule
 
-Create `~/Library/LaunchAgents/com.script2video.daily.plist` pointing to:
-- ProgramArguments: `["/path/to/Script2Video/.venv/bin/python", "/path/to/Script2Video/run_daily.py"]`
-- WorkingDirectory: `/path/to/Script2Video`
-- StartCalendarInterval: `{ Hour: 7, Minute: 0 }`
+- **macOS (`launchd`):** Create `~/Library/LaunchAgents/com.script2video.daily.plist` pointing to:
+  - ProgramArguments: `["/path/to/Script2Video/.venv/bin/python", "/path/to/Script2Video/run_daily.py"]`
+  - WorkingDirectory: `/path/to/Script2Video`
+  - StartCalendarInterval: `{ Hour: 7, Minute: 0 }`
+- **Linux (`cron`):**
+  ```cron
+  0 7 * * * cd /path/to/Script2Video && .venv/bin/python run_daily.py >> logs/cron.log 2>&1
+  ```
+- **Windows (Task Scheduler):** Create a daily trigger running `.venv\Scripts\python.exe` with argument `run_daily.py` and *Start in* set to your `Script2Video` folder.
 
 ## License
 

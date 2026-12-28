@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import traceback
@@ -32,16 +33,25 @@ AUDIO_EXTS = (".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg")
 DRY_RUN_SECONDS = 12.0
 
 
-def _notify_macos(title: str, message: str) -> None:
+def _notify(title: str, message: str) -> None:
+    """Best-effort desktop notification across macOS and Linux (no-op elsewhere)."""
     try:
-        safe_t = title.replace('"', "'")
-        safe_m = message.replace('"', "'")
-        subprocess.run(
-            ["osascript", "-e", f'display notification "{safe_m}" with title "{safe_t}"'],
-            check=False,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        if sys.platform == "darwin" and shutil.which("osascript"):
+            safe_t = title.replace('"', "'")
+            safe_m = message.replace('"', "'")
+            subprocess.run(
+                ["osascript", "-e", f'display notification "{safe_m}" with title "{safe_t}"'],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        elif sys.platform.startswith("linux") and shutil.which("notify-send"):
+            subprocess.run(
+                ["notify-send", title, message],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
     except Exception:  # noqa: BLE001
         pass
 
@@ -245,7 +255,7 @@ def process_folder(
 
     done_marker.write_text(datetime.now().isoformat(), encoding="utf-8")
     print(f"=== Done: {video_path} | {cover_path} ===\n")
-    _notify_macos("Script2Video Complete", f"Ready for Douyin: {job_dir.name}")
+    _notify("Script2Video Complete", f"Ready for Douyin: {job_dir.name}")
 
 
 def main(argv: List[str] | None = None) -> int:
@@ -285,7 +295,7 @@ def main(argv: List[str] | None = None) -> int:
             print(err_msg, file=sys.stderr)
             log_file = logs_root / f"{job_dir.name}.error.log"
             log_file.write_text(traceback.format_exc(), encoding="utf-8")
-            _notify_macos("Script2Video Failed", f"{job_dir.name}: {str(exc)[:80]}")
+            _notify("Script2Video Failed", f"{job_dir.name}: {str(exc)[:80]}")
 
     return 1 if failures else 0
 

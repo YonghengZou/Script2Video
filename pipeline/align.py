@@ -149,6 +149,15 @@ def _group_words_into_cues(
     return cues
 
 
+def _resolve_device(requested: str, torch_mod: Any) -> str:
+    req = str(requested or "auto").strip().lower()
+    if req != "auto":
+        return req
+    if getattr(torch_mod, "cuda", None) and torch_mod.cuda.is_available():
+        return "cuda"
+    return "cpu"
+
+
 def run_alignment(
     audio_path: Path,
     script_path: Path,
@@ -164,15 +173,18 @@ def run_alignment(
     align_cfg = cfg.get("alignment", {})
     sub_cfg = cfg.get("subtitles", {})
     model_name = align_cfg.get("model", "small.en")
-    device = align_cfg.get("device", "cpu")
+    requested_device = align_cfg.get("device", "auto")
     max_words = int(sub_cfg.get("max_en_words", 11))
     max_seconds = float(sub_cfg.get("max_cue_seconds", 4.2))
 
     script_text = _normalize_script(script_path.read_text(encoding="utf-8"))
     duration = probe_duration(audio_path)
-    print(f"  [align] loading stable-ts model '{model_name}' on {device} (audio {duration:.1f}s)...")
 
     import stable_whisper  # lazy import so dry-run/render works without loading torch
+    import torch
+
+    device = _resolve_device(requested_device, torch)
+    print(f"  [align] loading stable-ts model '{model_name}' on {device} (audio {duration:.1f}s)...")
 
     model = stable_whisper.load_model(model_name, device=device)
     result = model.align(str(audio_path), script_text, language="en")

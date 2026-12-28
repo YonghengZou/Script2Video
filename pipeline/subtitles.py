@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+import sys
 import textwrap
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
+
+
+def _default_fonts() -> Tuple[str, str]:
+    if sys.platform == "darwin":
+        return "Hiragino Sans GB", "Helvetica Neue"
+    if sys.platform == "win32":
+        return "Microsoft YaHei", "Segoe UI"
+    return "Noto Sans CJK SC", "DejaVu Sans"
 
 
 def _fmt_ass_time(seconds: float) -> str:
@@ -126,8 +135,11 @@ def build_ass_subtitles(plan: Dict[str, Any], out_path: Path, cfg: Dict[str, Any
     w = int(v.get("width", 1080))
     h = int(v.get("height", 1920))
 
-    font_cn = s.get("font_cn", "Hiragino Sans GB")
-    font_en = s.get("font_en", "Helvetica Neue")
+    default_cn, default_en = _default_fonts()
+    raw_cn = str(s.get("font_cn", "auto") or "auto").strip()
+    raw_en = str(s.get("font_en", "auto") or "auto").strip()
+    font_cn = default_cn if raw_cn.lower() == "auto" else raw_cn
+    font_en = default_en if raw_en.lower() == "auto" else raw_en
     cn_size = int(s.get("cn_size", 54))
     en_size = int(s.get("en_size", 32))
     cn_color = s.get("cn_color", "&H00FFFFFF")

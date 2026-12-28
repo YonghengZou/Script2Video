@@ -5,11 +5,14 @@ from __future__ import annotations
 import math
 import shutil
 import subprocess
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+
+from pipeline.config import PROJECT_ROOT
 
 VIDEO_TIMESCALE = "15360"
 
@@ -27,9 +30,9 @@ def _run_ffmpeg(cmd: List[str], cwd: Path | None = None) -> None:
         raise RuntimeError(f"ffmpeg failed ({proc.returncode}):\n{tail}")
 
 
-@lru_cache(maxsize=1)
-def _has_videotoolbox() -> bool:
-    """Return True only if h264_videotoolbox can actually open a compression session."""
+@lru_cache(maxsize=8)
+def _probe_encoder(encoder: str) -> bool:
+    """Return True only if the given FFmpeg H.264 encoder can open a real session."""
     try:
         proc = subprocess.run(
             [
@@ -43,7 +46,7 @@ def _has_videotoolbox() -> bool:
                 "-frames:v",
                 "1",
                 "-c:v",
-                "h264_videotoolbox",
+                encoder,
                 "-f",
                 "null",
                 "-",
@@ -57,47 +60,42 @@ def _has_videotoolbox() -> bool:
         return False
 
 
+def _encoder_candidates() -> List[str]:
+    if sys.platform == "darwin":
+        return ["h264_videotoolbox", "libx264"]
+    if sys.platform == "win32":
+        return ["h264_nvenc", "h264_qsv", "h264_amf", "libx264"]
+    return ["h264_nvenc", "h264_qsv", "libx264"]
+
+
 def _resolve_encoder(vcfg: Dict[str, Any]) -> str:
     req = str(vcfg.get("encoder", "auto")).lower()
-    if req == "h264_videotoolbox":
-        return "h264_videotoolbox"
-    if req == "libx264":
-        return "libx264"
-    return "h264_videotoolbox" if _has_videotoolbox() else "libx264"
+    if req != "auto":
+        return req
+    for candidate in _encoder_candidates():
+        if candidate == "libx264" or _probe_encoder(candidate):
+            return candidate
+    return "libx264"
 
 
 def _video_codec_args(encoder: str, vcfg: Dict[str, Any], intermediate: bool = False) -> List[str]:
+    br = str(
+        vcfg.get("hw_intermediate_bitrate", "10M")
+        if intermediate
+        else vcfg.get("hw_bitrate", "4500k")
+    )
+    common = ["-pix_fmt", "yuv420p", "-video_track_timescale", VIDEO_TIMESCALE]
     if encoder == "h264_videotoolbox":
-        br = str(
-            vcfg.get("hw_intermediate_bitrate", "10M")
-            if intermediate
-            else vcfg.get("hw_bitrate", "4500k")
-        )
-        return [
-            "-c:v",
-            "h264_videotoolbox",
-            "-b:v",
-            br,
-            "-allow_sw",
-            "1",
-            "-pix_fmt",
-            "yuv420p",
-            "-video_track_timescale",
-            VIDEO_TIMESCALE,
-        ]
+        return ["-c:v", encoder, "-b:v", br, "-allow_sw", "1", *common]
+    if encoder == "h264_nvenc":
+        preset = "p2" if intermediate else "p4"
+        return ["-c:v", encoder, "-preset", preset, "-b:v", br, *common]
+    if encoder == "h264_qsv":
+        return ["-c:v", encoder, "-b:v", br, *common]
+    if encoder == "h264_amf":
+        return ["-c:v", encoder, "-quality", "speed" if intermediate else "balanced", "-b:v", br, *common]
     if intermediate:
-        return [
-            "-c:v",
-            "libx264",
-            "-crf",
-            "16",
-            "-preset",
-            "veryfast",
-            "-pix_fmt",
-            "yuv420p",
-            "-video_track_timescale",
-            VIDEO_TIMESCALE,
-        ]
+        return ["-c:v", "libx264", "-crf", "16", "-preset", "veryfast", *common]
     return [
         "-c:v",
         "libx264",
@@ -105,11 +103,16 @@ def _video_codec_args(encoder: str, vcfg: Dict[str, Any], intermediate: bool = F
         str(int(vcfg.get("crf", 20))),
         "-preset",
         str(vcfg.get("preset", "medium")),
-        "-pix_fmt",
-        "yuv420p",
-        "-video_track_timescale",
-        VIDEO_TIMESCALE,
+        *common,
     ]
+
+
+def _escape_ass_filter_path(path: Path) -> str:
+    """Escape path separators and colons for FFmpeg's libass filter (Windows/POSIX safe)."""
+    s = str(path).replace("\\", "/")
+    s = s.replace(":", r"\:")
+    s = s.replace("'", r"\'")
+    return s
 
 
 def _hex_rgba(hex_color: str) -> Tuple[int, int, int, int]:
@@ -343,12 +346,45 @@ def _render_transition_bridge(
 
 
 def _find_cn_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    candidates = [
-        ("/System/Library/Fonts/Hiragino Sans GB.ttc", 2),  # W6 bold
-        ("/System/Library/Fonts/STHeiti Medium.ttc", 0),
-        ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
-        ("/System/Library/Fonts/Supplemental/Songti.ttc", 0),
-    ]
+    candidates: List[Tuple[str, int]] = []
+    # 1. Optional user-supplied font inside assets/fonts/
+    custom_dir = PROJECT_ROOT / "assets" / "fonts"
+    if custom_dir.is_dir():
+        for ext in ("*.ttc", "*.ttf", "*.otf"):
+            for fp in sorted(custom_dir.glob(ext)):
+                candidates.append((str(fp), 0))
+
+    # 2. OS-native bold/regular CJK font fallbacks
+    if sys.platform == "darwin":
+        candidates.extend(
+            [
+                ("/System/Library/Fonts/Hiragino Sans GB.ttc", 2),  # W6 bold
+                ("/System/Library/Fonts/STHeiti Medium.ttc", 0),
+                ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
+                ("/System/Library/Fonts/Supplemental/Songti.ttc", 0),
+            ]
+        )
+    elif sys.platform == "win32":
+        candidates.extend(
+            [
+                (r"C:\Windows\Fonts\msyhbd.ttc", 0),  # Microsoft YaHei Bold
+                (r"C:\Windows\Fonts\msyh.ttc", 0),
+                (r"C:\Windows\Fonts\simhei.ttf", 0),
+                (r"C:\Windows\Fonts\simsun.ttc", 0),
+            ]
+        )
+    else:
+        candidates.extend(
+            [
+                ("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc", 0),
+                ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0),
+                ("/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc", 0),
+                ("/usr/share/fonts/truetype/noto/NotoSansSC-Bold.otf", 0),
+                ("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", 0),
+                ("/usr/share/fonts/truetype/arphic/uming.ttc", 0),
+            ]
+        )
+
     for p, idx in candidates:
         fp = Path(p)
         if fp.exists():
@@ -530,7 +566,7 @@ def render_video(
     # Final pass: burn bilingual ASS subtitles + normalize voiceover to -14 LUFS
     video_path = output_dir / "video.mp4"
     print(f"  [render] burning bilingual subtitles + normalizing audio ({encoder})...")
-    ass_rel = ass_path.name if ass_path.parent == output_dir else str(ass_path)
+    ass_arg = ass_path.name if ass_path.parent == output_dir else _escape_ass_filter_path(ass_path)
     final_enc = _video_codec_args(encoder, vcfg, intermediate=False)
     cmd = [
         "ffmpeg",
@@ -540,7 +576,7 @@ def render_video(
         "-i",
         str(audio_path),
         "-vf",
-        f"ass={ass_rel}",
+        f"ass={ass_arg}",
         "-af",
         f"loudnorm=I={lufs}:TP=-1.5:LRA=11",
         "-map",

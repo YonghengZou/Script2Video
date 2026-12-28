@@ -4,7 +4,7 @@ video:
   width: 1080
   height: 1920
   fps: 30
-  # auto = use Apple Silicon h264_videotoolbox when available, else libx264
+  # auto = probe platform hardware encoder (videotoolbox / nvenc / qsv / amf), fallback libx264
   encoder: auto
   hw_bitrate: 4500k
   hw_intermediate_bitrate: 10M
@@ -30,8 +30,10 @@ video:
 subtitles:
   # Douyin 9:16 safe zone: card occupies y=230..1190; captions sit cleanly at y=1260..1495
   # (above bottom ~22% UI bar and clear of right ~14% icon column)
-  font_cn: "Hiragino Sans GB"
-  font_en: "Helvetica Neue"
+  # auto = Hiragino Sans GB / Helvetica Neue (macOS), Microsoft YaHei / Segoe UI (Windows),
+  #        Noto Sans CJK SC / DejaVu Sans (Linux)
+  font_cn: auto
+  font_en: auto
   cn_size: 54
   en_size: 32
   cn_color: "&H00FFFFFF"
@@ -51,7 +53,8 @@ subtitles:
 alignment:
   provider: stable_ts
   model: small.en
-  device: cpu
+  # auto = cuda when NVIDIA GPU is available, else cpu (mps is opt-in)
+  device: auto
 
 llm:
   provider: gemini
