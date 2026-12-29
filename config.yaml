@@ -19,7 +19,7 @@ bgm:
   dir: assets/bgm
   # auto = deterministic rotation per episode | filename relative to bgm.dir
   track: auto
-  volume_db: -14.0
+  volume_db: -10.0
   fade_in_sec: 1.5
   fade_out_sec: 2.5
   # Gently dip BGM volume while the voiceover is speaking

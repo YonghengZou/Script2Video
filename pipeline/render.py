@@ -177,7 +177,7 @@ def _build_audio_filter(
         fc = (
             f"[1:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[voice_sc][voice_mix];"
             f"{bgm_chain}[bgm_raw];"
-            f"[bgm_raw][voice_sc]sidechaincompress=threshold=0.025:ratio=5:attack=15:release=320:makeup=1[bgm_duck];"
+            f"[bgm_raw][voice_sc]sidechaincompress=threshold=0.04:ratio=2.5:attack=20:release=350:makeup=1[bgm_duck];"
             f"[voice_mix][bgm_duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
             f"loudnorm=I={lufs}:TP=-1.5:LRA=11[aout]"
         )
