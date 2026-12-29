@@ -9,6 +9,12 @@ Zero-cost daily pipeline converting **English audio + English voice script** int
 - Optional **auto-ducked background music** (drop tracks into `assets/bgm/`; stays voice-only when empty), normalized to **-14 LUFS**
 - Ready-to-post **`video.mp4` + `cover.jpg` + `publish.md`**
 
+## Preview
+
+| Generated Cover (`cover.jpg`) | Rendered Frame (`video.mp4`) |
+| :---: | :---: |
+| ![Sample cover](docs/sample-cover.jpg) | ![Sample frame](docs/sample-frame.jpg) |
+
 ## Setup
 
 Works on **macOS, Windows, and Linux** with automatic hardware detection:
@@ -64,6 +70,20 @@ Outputs are written to `output/YYYY-MM-DD/`:
 - `video.mp4` — final `1080×1920` Douyin video
 - `cover.jpg` — cover thumbnail with Chinese headline
 - `publish.md` — 3 title options, caption, hashtags
+
+## Background Music (Optional)
+
+Drop royalty-free instrumental tracks into `assets/bgm/` (gitignored). When tracks exist, `render.py` loops, fades in/out, and **auto-ducks** BGM under the voiceover (`bgm.enabled: auto` in `config.yaml`). When `assets/bgm/` is empty, videos render voice-only.
+
+Gemini automatically picks a `bgm_mood` in `plan.json` (zero extra API calls) matching these optional subfolders:
+- `assets/bgm/tech_minimal/` — general AI/tech news (also the fallback)
+- `assets/bgm/cinematic_tension/` — AI safety, risks, controversies
+- `assets/bgm/optimistic_pulse/` — breakthroughs, launches, milestones
+- `assets/bgm/calm_analytical/` — deep dives, benchmarks, explainers
+
+Optional helper scripts under `scripts/` to build your own local track library:
+- `scripts/generate_box_music.py` — uses **api.box** Suno API (`BOX_API_KEY`; includes free signup trial credits).
+- `scripts/generate_ace_music.py` — uses **ACE Music API** (`ACE_API_KEY`; **paid only**, no free API tier — \$0.12–\$0.15/song).
 
 ## Optional Daily Schedule
 
