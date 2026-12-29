@@ -12,6 +12,9 @@ SYSTEM_PROMPT = """You are a senior bilingual video editor and visual art direct
 Return ONLY valid JSON matching the requested schema. No extra commentary."""
 
 
+DEFAULT_BGM_MOODS = ("tech_minimal", "cinematic_tension", "optimistic_pulse", "calm_analytical")
+
+
 def _build_prompt(aligned: Dict[str, Any], cfg: Dict[str, Any]) -> str:
     sb = cfg.get("storyboard", {})
     min_s = float(sb.get("scene_min_sec", 6.5))
@@ -24,7 +27,7 @@ def _build_prompt(aligned: Dict[str, Any], cfg: Dict[str, Any]) -> str:
     ]
 
     return f"""Given the English voiceover script and its timestamped subtitle cues (total duration: {total_dur:.1f}s), produce:
-1. A cohesive visual color palette accent matching the topic.
+1. A cohesive visual color palette accent matching the topic, plus one `bgm_mood` chosen from: {", ".join(DEFAULT_BGM_MOODS)}.
 2. A punchy Chinese cover headline (4-10 Chinese characters) and a short Chinese top-hook title (6-14 Chinese characters) for Douyin.
 3. A Douyin publishing kit:
    - 3 punchy hook title options
@@ -48,6 +51,7 @@ Subtitle cues:
 Return EXACTLY this JSON schema:
 {{
   "topic_palette": "short palette accent description, e.g. deep slate blue, warm amber highlights, brushed silver",
+  "bgm_mood": "tech_minimal",
   "cover_headline_cn": "string",
   "hook_title_cn": "string",
   "publish": {{
@@ -140,9 +144,13 @@ def _normalize_plan(raw: Dict[str, Any], aligned: Dict[str, Any]) -> Dict[str, A
         sc["end"] = round(sc["end"], 3)
         sc["duration"] = round(max(1.0, sc["end"] - sc["start"]), 3)
 
+    raw_mood = str(raw.get("bgm_mood", "tech_minimal")).strip()
+    bgm_mood = raw_mood if raw_mood in DEFAULT_BGM_MOODS else "tech_minimal"
+
     return {
         "audio_duration_sec": round(total_dur, 3),
         "topic_palette": str(raw.get("topic_palette", "deep midnight slate, warm amber glow, crisp silver")).strip(),
+        "bgm_mood": bgm_mood,
         "cover_headline_cn": str(raw.get("cover_headline_cn", "")).strip(),
         "hook_title_cn": str(raw.get("hook_title_cn", "")).strip(),
         "publish": raw.get("publish", {}),

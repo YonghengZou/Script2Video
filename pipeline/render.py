@@ -109,7 +109,11 @@ def _video_codec_args(encoder: str, vcfg: Dict[str, Any], intermediate: bool = F
     ]
 
 
-def _select_bgm_track(bgm_cfg: Dict[str, Any], seed_key: str) -> Optional[Path]:
+def _select_bgm_track(
+    bgm_cfg: Dict[str, Any],
+    seed_key: str,
+    mood: str = "",
+) -> Optional[Path]:
     enabled = bgm_cfg.get("enabled", "auto")
     if enabled is False or str(enabled).strip().lower() in ("false", "0", "no", "off"):
         return None
@@ -128,9 +132,19 @@ def _select_bgm_track(bgm_cfg: Dict[str, Any], seed_key: str) -> Optional[Path]:
 
     if not bgm_dir.is_dir():
         return None
-    tracks = sorted(
-        p for p in bgm_dir.rglob("*") if p.is_file() and p.suffix.lower() in BGM_EXTS
-    )
+
+    # Prefer tracks inside the episode's planned mood subfolder when available
+    tracks: List[Path] = []
+    if mood:
+        mood_dir = bgm_dir / mood
+        if mood_dir.is_dir():
+            tracks = sorted(
+                p for p in mood_dir.rglob("*") if p.is_file() and p.suffix.lower() in BGM_EXTS
+            )
+    if not tracks:
+        tracks = sorted(
+            p for p in bgm_dir.rglob("*") if p.is_file() and p.suffix.lower() in BGM_EXTS
+        )
     if not tracks:
         return None
     digest = int(hashlib.md5(seed_key.encode("utf-8")).hexdigest()[:8], 16)
@@ -637,7 +651,8 @@ def render_video(
     video_path = output_dir / "video.mp4"
     bgm_cfg = cfg.get("bgm", {})
     seed_key = audio_path.parent.name or output_dir.name
-    bgm_path = _select_bgm_track(bgm_cfg, seed_key)
+    bgm_mood = str(plan.get("bgm_mood", "") or "").strip()
+    bgm_path = _select_bgm_track(bgm_cfg, seed_key, mood=bgm_mood)
     ass_arg = ass_path.name if ass_path.parent == output_dir else _escape_ass_filter_path(ass_path)
     final_enc = _video_codec_args(encoder, vcfg, intermediate=False)
 
