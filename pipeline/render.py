@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import shutil
 import subprocess
@@ -12,9 +13,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
-from pipeline.config import PROJECT_ROOT
+from pipeline.config import PROJECT_ROOT, resolve_project_path
 
 VIDEO_TIMESCALE = "15360"
+BGM_EXTS = (".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac")
 
 
 def _run_ffmpeg(cmd: List[str], cwd: Path | None = None) -> None:
@@ -105,6 +107,74 @@ def _video_codec_args(encoder: str, vcfg: Dict[str, Any], intermediate: bool = F
         str(vcfg.get("preset", "medium")),
         *common,
     ]
+
+
+def _select_bgm_track(bgm_cfg: Dict[str, Any], seed_key: str) -> Optional[Path]:
+    enabled = bgm_cfg.get("enabled", "auto")
+    if enabled is False or str(enabled).strip().lower() in ("false", "0", "no", "off"):
+        return None
+
+    bgm_dir = resolve_project_path(bgm_cfg.get("dir", "assets/bgm"))
+    track_spec = str(bgm_cfg.get("track", "auto") or "auto").strip()
+    if track_spec.lower() != "auto":
+        candidate = Path(track_spec)
+        if not candidate.is_absolute():
+            candidate = bgm_dir / candidate
+        if candidate.exists():
+            return candidate
+        if enabled is True:
+            raise FileNotFoundError(f"Configured BGM track not found: {candidate}")
+        return None
+
+    if not bgm_dir.is_dir():
+        return None
+    tracks = sorted(
+        p for p in bgm_dir.rglob("*") if p.is_file() and p.suffix.lower() in BGM_EXTS
+    )
+    if not tracks:
+        return None
+    digest = int(hashlib.md5(seed_key.encode("utf-8")).hexdigest()[:8], 16)
+    return tracks[digest % len(tracks)]
+
+
+def _build_audio_filter(
+    audio_dur: float,
+    lufs: float,
+    bgm_cfg: Dict[str, Any],
+) -> Tuple[str, str]:
+    """Return (filter_complex_fragment, output_audio_label) for voice + auto-ducked BGM."""
+    volume_db = float(bgm_cfg.get("volume_db", -22.0))
+    fade_in = max(0.0, float(bgm_cfg.get("fade_in_sec", 1.5)))
+    fade_out = max(0.0, float(bgm_cfg.get("fade_out_sec", 2.5)))
+    fade_out_start = max(0.0, audio_dur - fade_out)
+    ducking = bool(bgm_cfg.get("ducking", True))
+
+    bgm_chain = (
+        f"[2:a]aresample=48000,aformat=channel_layouts=stereo,"
+        f"atrim=0:{audio_dur:.3f},asetpts=PTS-STARTPTS,"
+        f"volume={volume_db:.1f}dB"
+    )
+    if fade_in > 0:
+        bgm_chain += f",afade=t=in:st=0:d={fade_in:.2f}"
+    if fade_out > 0 and fade_out_start > 0:
+        bgm_chain += f",afade=t=out:st={fade_out_start:.2f}:d={fade_out:.2f}"
+
+    if ducking:
+        fc = (
+            f"[1:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[voice_sc][voice_mix];"
+            f"{bgm_chain}[bgm_raw];"
+            f"[bgm_raw][voice_sc]sidechaincompress=threshold=0.025:ratio=5:attack=15:release=320:makeup=1[bgm_duck];"
+            f"[voice_mix][bgm_duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            f"loudnorm=I={lufs}:TP=-1.5:LRA=11[aout]"
+        )
+    else:
+        fc = (
+            f"[1:a]aresample=48000,aformat=channel_layouts=stereo[voice_mix];"
+            f"{bgm_chain}[bgm_raw];"
+            f"[voice_mix][bgm_raw]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            f"loudnorm=I={lufs}:TP=-1.5:LRA=11[aout]"
+        )
+    return fc, "[aout]"
 
 
 def _escape_ass_filter_path(path: Path) -> str:
@@ -563,38 +633,83 @@ def render_video(
         cwd=work_dir,
     )
 
-    # Final pass: burn bilingual ASS subtitles + normalize voiceover to -14 LUFS
+    # Final pass: burn bilingual ASS subtitles + optional auto-ducked BGM + normalize to -14 LUFS
     video_path = output_dir / "video.mp4"
-    print(f"  [render] burning bilingual subtitles + normalizing audio ({encoder})...")
+    bgm_cfg = cfg.get("bgm", {})
+    seed_key = audio_path.parent.name or output_dir.name
+    bgm_path = _select_bgm_track(bgm_cfg, seed_key)
     ass_arg = ass_path.name if ass_path.parent == output_dir else _escape_ass_filter_path(ass_path)
     final_enc = _video_codec_args(encoder, vcfg, intermediate=False)
-    cmd = [
-        "ffmpeg",
-        "-y",
-        "-i",
-        str(visual_track),
-        "-i",
-        str(audio_path),
-        "-vf",
-        f"ass={ass_arg}",
-        "-af",
-        f"loudnorm=I={lufs}:TP=-1.5:LRA=11",
-        "-map",
-        "0:v:0",
-        "-map",
-        "1:a:0",
-        *final_enc,
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-ar",
-        "48000",
-        "-shortest",
-        "-movflags",
-        "+faststart",
-        str(video_path),
-    ]
+
+    if bgm_path is not None:
+        duck_label = "auto-ducked" if bgm_cfg.get("ducking", True) else "flat"
+        print(
+            f"  [render] burning bilingual subtitles + mixing BGM '{bgm_path.name}' "
+            f"({duck_label}, {bgm_cfg.get('volume_db', -22.0)} dB, {encoder})..."
+        )
+        audio_fc, audio_out_label = _build_audio_filter(
+            float(plan.get("audio_duration_sec", 0.0)),
+            lufs,
+            bgm_cfg,
+        )
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(visual_track),
+            "-i",
+            str(audio_path),
+            "-stream_loop",
+            "-1",
+            "-i",
+            str(bgm_path),
+            "-filter_complex",
+            f"[0:v]ass={ass_arg}[vout];{audio_fc}",
+            "-map",
+            "[vout]",
+            "-map",
+            audio_out_label,
+            *final_enc,
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            "48000",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            str(video_path),
+        ]
+    else:
+        print(f"  [render] burning bilingual subtitles + normalizing audio ({encoder})...")
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(visual_track),
+            "-i",
+            str(audio_path),
+            "-vf",
+            f"ass={ass_arg}",
+            "-af",
+            f"loudnorm=I={lufs}:TP=-1.5:LRA=11",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            *final_enc,
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            "48000",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            str(video_path),
+        ]
     _run_ffmpeg(cmd, cwd=output_dir)
     print(f"  [render] saved final video to {video_path.name}")
 

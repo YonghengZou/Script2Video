@@ -6,7 +6,7 @@ Zero-cost daily pipeline converting **English audio + English voice script** int
 - Editorial tech-magazine AI scene illustrations (**Cloudflare Workers AI `flux-1-schnell`** free tier)
 - **Option B framing:** blurred darkened vertical backdrop + sharp square artwork above center + subtle Ken Burns motion & crossfades
 - **Bilingual EN/CN `.ass` subtitles** positioned inside Douyin UI safe zones
-- Voice-only audio normalized to **-14 LUFS**
+- Optional **auto-ducked background music** (drop tracks into `assets/bgm/`; stays voice-only when empty), normalized to **-14 LUFS**
 - Ready-to-post **`video.mp4` + `cover.jpg` + `publish.md`**
 
 ## Setup

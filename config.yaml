@@ -12,6 +12,18 @@ video:
   preset: medium
   audio_lufs: -14.0
   keep_build_files: false
+
+bgm:
+  # auto = mix when tracks exist under assets/bgm/, else voice-only | true | false
+  enabled: auto
+  dir: assets/bgm
+  # auto = deterministic rotation per episode | filename relative to bgm.dir
+  track: auto
+  volume_db: -14.0
+  fade_in_sec: 1.5
+  fade_out_sec: 2.5
+  # Gently dip BGM volume while the voiceover is speaking
+  ducking: true
   # Option B: blurred vertical backdrop + sharp square artwork slightly above center
   framing: magazine_card
   card_size: 960

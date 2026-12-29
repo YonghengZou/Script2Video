@@ -16,6 +16,8 @@ output/*
 !output/.gitkeep
 logs/*
 !logs/.gitkeep
+assets/bgm/*
+!assets/bgm/.gitkeep
 _build/
 
 # macOS / local automation / editors
