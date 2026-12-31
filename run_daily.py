@@ -28,6 +28,7 @@ from pipeline.images import run_image_generation
 from pipeline.plan import run_planning
 from pipeline.render import render_video
 from pipeline.subtitles import build_ass_subtitles
+from pipeline.videos import run_video_generation
 
 AUDIO_EXTS = (".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg")
 DRY_RUN_SECONDS = 12.0
@@ -250,8 +251,11 @@ def process_folder(
         force=force,
     )
     scene_paths = run_image_generation(plan, out_dir / "scenes", cfg, force=force)
+    scene_clips = run_video_generation(plan, scene_paths, out_dir / "clips", cfg, force=force)
     ass_path = build_ass_subtitles(plan, out_dir / "bilingual.ass", cfg)
-    video_path, cover_path = render_video(plan, scene_paths, ass_path, audio_path, out_dir, cfg)
+    video_path, cover_path = render_video(
+        plan, scene_paths, ass_path, audio_path, out_dir, cfg, scene_clips=scene_clips
+    )
 
     done_marker.write_text(datetime.now().isoformat(), encoding="utf-8")
     print(f"=== Done: {video_path} | {cover_path} ===\n")

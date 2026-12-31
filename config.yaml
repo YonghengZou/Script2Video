@@ -85,6 +85,22 @@ image_gen:
   max_retries: 3
   timeout_sec: 90
 
+video_gen:
+  # auto = enable when ZHIPU_API_KEY is set in .env | true | false
+  enabled: auto
+  provider: zhipu
+  model: cogvideox-flash
+  # all = animate every scene | hero = animate scene 1 + evenly spaced key scenes
+  mode: all
+  max_clips: 3
+  concurrency: 2
+  poll_interval_sec: 5
+  timeout_sec: 180
+  submit_timeout_sec: 60
+  download_timeout_sec: 90
+  # If a clip fails or times out, fall back to static Ken Burns for that scene
+  fallback_to_ken_burns: true
+
 storyboard:
   scene_min_sec: 6.5
   scene_max_sec: 10.5

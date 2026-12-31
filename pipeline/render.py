@@ -290,6 +290,28 @@ def _zoompan_expr(motion: str, frames: int, zoom_amt: float, pan_amt: float) -> 
     return z, x, y
 
 
+def _probe_video_duration(video_path: Path) -> float:
+    """Return video duration in seconds via ffprobe."""
+    proc = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(video_path),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffprobe failed for {video_path}: {proc.stderr.strip()}")
+    return max(0.1, float(proc.stdout.strip()))
+
+
 def _render_scene_segments(
     backdrop_path: Path,
     scene_img_path: Path,
@@ -301,6 +323,7 @@ def _render_scene_segments(
     motion: str,
     vcfg: Dict[str, Any],
     encoder: str,
+    scene_video_path: Optional[Path] = None,
 ) -> Tuple[Optional[Path], Path, Optional[Path]]:
     """Render one scene once and split out exact head/body/tail MP4 segments (no GOP drift)."""
     fps = int(vcfg.get("fps", 30))
@@ -312,15 +335,34 @@ def _render_scene_segments(
 
     total_frames = head_xf_frames + body_frames + tail_xf_frames
     exact_dur = total_frames / float(fps)
-    z_expr, x_expr, y_expr = _zoompan_expr(motion, total_frames, zoom_amt, pan_amt)
 
-    base_graph = (
-        f"[1:v]scale=1920:1920:force_original_aspect_ratio=increase,"
-        f"crop=1920:1920,"
-        f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={total_frames}:s={card_size}x{card_size}:fps={fps},"
-        f"setsar=1[card];"
-        f"[0:v][card]overlay={card_x}:{card_y}:shortest=1,format=yuv420p"
-    )
+    loop_clip = False
+    if scene_video_path is not None:
+        clip_dur = _probe_video_duration(scene_video_path)
+        if exact_dur <= clip_dur:
+            pts_factor = 1.0
+        elif exact_dur <= clip_dur * 2.0:
+            pts_factor = exact_dur / clip_dur
+        else:
+            pts_factor = 1.6
+            loop_clip = True
+        base_graph = (
+            f"[1:v]setpts={pts_factor:.4f}*PTS,"
+            f"fps={fps},"
+            f"scale={card_size}:{card_size}:force_original_aspect_ratio=increase,"
+            f"crop={card_size}:{card_size},"
+            f"setsar=1[card];"
+            f"[0:v][card]overlay={card_x}:{card_y}:shortest=1,format=yuv420p"
+        )
+    else:
+        z_expr, x_expr, y_expr = _zoompan_expr(motion, total_frames, zoom_amt, pan_amt)
+        base_graph = (
+            f"[1:v]scale=1920:1920:force_original_aspect_ratio=increase,"
+            f"crop=1920:1920,"
+            f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={total_frames}:s={card_size}x{card_size}:fps={fps},"
+            f"setsar=1[card];"
+            f"[0:v][card]overlay={card_x}:{card_y}:shortest=1,format=yuv420p"
+        )
 
     outputs: List[Tuple[str, Path, int]] = []
     head_path: Optional[Path] = None
@@ -368,11 +410,14 @@ def _render_scene_segments(
         f"{exact_dur:.4f}",
         "-i",
         str(backdrop_path),
-        "-i",
-        str(scene_img_path),
-        "-filter_complex",
-        filter_complex,
     ]
+    if scene_video_path is not None:
+        if loop_clip:
+            cmd.extend(["-stream_loop", "-1"])
+        cmd.extend(["-i", str(scene_video_path)])
+    else:
+        cmd.extend(["-i", str(scene_img_path)])
+    cmd.extend(["-filter_complex", filter_complex])
     enc_args = _video_codec_args(encoder, vcfg, intermediate=True)
     for label, out_path, nframes in outputs:
         cmd.extend(
@@ -554,6 +599,7 @@ def render_video(
     audio_path: Path,
     output_dir: Path,
     cfg: Dict[str, Any],
+    scene_clips: Optional[Dict[int, Path]] = None,
 ) -> Tuple[Path, Path]:
     """Render final Douyin 9:16 MP4 and cover.jpg using hardware encode + O(n) crossfade concat."""
     vcfg = cfg.get("video", {})
@@ -573,8 +619,10 @@ def render_video(
         raise RuntimeError(f"Mismatch: {len(scenes)} scenes vs {len(scene_paths)} image files")
 
     n = len(scenes)
+    clip_map = scene_clips or {}
     xf_frames = max(2, int(round(xfade_sec * fps))) if n > 1 else 0
-    print(f"  [render] building {n} magazine-card scenes (Option B, {fps} fps, encoder={encoder})...")
+    clip_note = f", {len(clip_map)} I2V clip(s)" if clip_map else ""
+    print(f"  [render] building {n} magazine-card scenes (Option B, {fps} fps, encoder={encoder}{clip_note})...")
 
     heads: List[Optional[Path]] = []
     bodies: List[Path] = []
@@ -607,6 +655,7 @@ def render_video(
             motion=sc["motion"],
             vcfg=vcfg,
             encoder=encoder,
+            scene_video_path=clip_map.get(idx),
         )
         heads.append(head_p)
         bodies.append(body_p)
