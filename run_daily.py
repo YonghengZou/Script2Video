@@ -26,6 +26,7 @@ from PIL import Image, ImageDraw
 
 from pipeline.align import run_alignment
 from pipeline.config import load_config, resolve_project_path
+from pipeline.fingerprint import sha256_file, sha256_json
 from pipeline.images import (
     images_are_fresh,
     require_scene_images,
@@ -239,21 +240,124 @@ def _load_json(path: Path, label: str) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def episode_is_finished(out_dir: Path, cfg: dict) -> bool:
-    """True when a full render is still current with plan.json and scene fingerprints."""
+def _align_fingerprint(audio_path: Path, script_path: Path, cfg: dict) -> str:
+    return sha256_json({
+        "audio": sha256_file(audio_path),
+        "script": sha256_file(script_path),
+        "alignment": cfg.get("alignment", {}),
+        "cue_settings": {
+            key: cfg.get("subtitles", {}).get(key)
+            for key in ("max_en_words", "max_cue_seconds")
+        },
+    })
+
+
+def _plan_fingerprint(aligned: dict, cfg: dict) -> str:
+    return sha256_json({"aligned": aligned, "llm": cfg.get("llm", {}), "storyboard": cfg.get("storyboard", {})})
+
+
+def _subtitle_fingerprint(plan: dict, cfg: dict) -> str:
+    return sha256_json({
+        "cues": plan.get("cues", []),
+        "duration": plan.get("audio_duration_sec"),
+        "hook": plan.get("hook_title_cn", ""),
+        "dimensions": {key: cfg.get("video", {}).get(key) for key in ("width", "height")},
+        "subtitles": cfg.get("subtitles", {}),
+    })
+
+
+def _render_fingerprint(plan: dict, scene_paths: List[Path], ass_path: Path,
+                        audio_path: Path, scene_clips: dict[int, Path],
+                        out_dir: Path, cfg: dict) -> str:
+    bgm_cfg = cfg.get("bgm", {})
+    bgm_dir = resolve_project_path(bgm_cfg.get("dir", "assets/bgm"))
+    bgm_files = []
+    if bgm_dir.is_dir():
+        bgm_files = [
+            (str(path.relative_to(bgm_dir)), sha256_file(path))
+            for path in sorted(bgm_dir.rglob("*")) if path.is_file()
+        ]
+    return sha256_json({
+        "plan": plan,
+        "images": [(path.name, sha256_file(path)) for path in scene_paths],
+        "clips": sorted((scene_id, sha256_file(path)) for scene_id, path in scene_clips.items()),
+        "subtitles": sha256_file(ass_path),
+        "audio": sha256_file(audio_path),
+        "video": cfg.get("video", {}),
+        "bgm": bgm_cfg,
+        "bgm_files": bgm_files,
+        "output_name": out_dir.name,
+    })
+
+
+def _read_stage_state(out_dir: Path) -> dict:
+    path = out_dir / "stage_fingerprints.json"
+    if not path.exists():
+        return {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _write_stage_state(out_dir: Path, **values: str) -> None:
+    state = _read_stage_state(out_dir)
+    state.update(values)
+    (out_dir / "stage_fingerprints.json").write_text(
+        json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+
+def episode_is_finished(out_dir: Path, cfg: dict, audio_path: Path, script_path: Path) -> bool:
+    """True when a full render is still current with its source and stage inputs."""
     done_marker = out_dir / ".done"
     plan_path = out_dir / "plan.json"
+    aligned_path = out_dir / "aligned.json"
+    ass_path = out_dir / "bilingual.ass"
     video_path = out_dir / "video.mp4"
-    if not done_marker.exists() or not plan_path.exists() or not video_path.exists():
+    if (
+        not done_marker.exists()
+        or not plan_path.exists()
+        or not aligned_path.exists()
+        or not ass_path.exists()
+        or not video_path.exists()
+    ):
         return False
-    if plan_path.stat().st_mtime > done_marker.stat().st_mtime:
+    if max(
+        plan_path.stat().st_mtime,
+        audio_path.stat().st_mtime,
+        script_path.stat().st_mtime,
+    ) > done_marker.stat().st_mtime:
         return False
+    aligned = json.loads(aligned_path.read_text(encoding="utf-8"))
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    state = _read_stage_state(out_dir)
+    expected_align = _align_fingerprint(audio_path, script_path, cfg)
+    expected_plan = _plan_fingerprint(aligned, cfg)
+    expected_subtitles = _subtitle_fingerprint(plan, cfg)
+    if state and (
+        state.get("align") != expected_align
+        or state.get("plan") != expected_plan
+        or state.get("subtitles") != expected_subtitles
+    ):
+        return False
     scenes_dir = out_dir / "scenes"
     if not images_are_fresh(plan, scenes_dir, cfg, plan_path=plan_path):
         return False
     if not clips_are_fresh(plan, scenes_dir, out_dir / "clips", cfg):
         return False
+    scene_paths = require_scene_images(plan, scenes_dir)
+    scene_clips = load_cached_clips(plan, out_dir / "clips", cfg)
+    expected_render = _render_fingerprint(plan, scene_paths, ass_path, audio_path, scene_clips, out_dir, cfg)
+    if state and state.get("render") != expected_render:
+        return False
+    if not state:
+        # Seed a baseline for completed folders from before stage fingerprints.
+        _write_stage_state(
+            out_dir, align=expected_align, plan=expected_plan,
+            subtitles=expected_subtitles, render=expected_render,
+        )
     return True
 
 
@@ -274,19 +378,19 @@ def process_folder(
     if dry_run and explicit:
         raise ValueError("--dry-run cannot be combined with --from or --only.")
 
-    if not force and not dry_run and not explicit:
-        if plan_path.exists():
-            seed_legacy_image_manifest(plan_path, out_dir / "scenes", cfg)
-            seed_legacy_clip_manifest(plan_path, out_dir / "scenes", out_dir / "clips", cfg)
-        if episode_is_finished(out_dir, cfg):
-            print(f"[skip] {job_dir.name} already finished ({done_marker})")
-            return
-
     audio_path, script_path = _find_inputs(job_dir)
     if not audio_path or not script_path:
         raise FileNotFoundError(
             f"Folder {job_dir} must contain an audio file {AUDIO_EXTS} and script.txt"
         )
+
+    if not force and not dry_run and not explicit:
+        if plan_path.exists():
+            seed_legacy_image_manifest(plan_path, out_dir / "scenes", cfg)
+            seed_legacy_clip_manifest(plan_path, out_dir / "scenes", out_dir / "clips", cfg)
+        if episode_is_finished(out_dir, cfg, audio_path, script_path):
+            print(f"[skip] {job_dir.name} already finished ({done_marker})")
+            return
 
     out_dir.mkdir(parents=True, exist_ok=True)
     if dry_run:
@@ -318,6 +422,7 @@ def process_folder(
     print(f"  script: {script_path.name}")
 
     aligned_path = out_dir / "aligned.json"
+    stage_state = _read_stage_state(out_dir)
     scenes_dir = out_dir / "scenes"
     clips_dir = out_dir / "clips"
     ass_path = out_dir / "bilingual.ass"
@@ -325,14 +430,24 @@ def process_folder(
     needs_images = any(stage in stages for stage in ("clips", "render"))
 
     if "align" in stages:
-        aligned = run_alignment(audio_path, script_path, aligned_path, cfg, force=force)
+        align_fp = _align_fingerprint(audio_path, script_path, cfg)
+        aligned = run_alignment(
+            audio_path, script_path, aligned_path, cfg,
+            force=force or stage_state.get("align") != align_fp,
+        )
+        _write_stage_state(out_dir, align=align_fp)
     elif "plan" in stages:
         aligned = _load_json(aligned_path, "alignment")
     else:
         aligned = None
 
     if "plan" in stages:
-        plan = run_planning(aligned, plan_path, out_dir / "publish.md", cfg, force=force)
+        plan_fp = _plan_fingerprint(aligned, cfg)
+        plan = run_planning(
+            aligned, plan_path, out_dir / "publish.md", cfg,
+            force=force or stage_state.get("plan") != plan_fp,
+        )
+        _write_stage_state(out_dir, plan=plan_fp)
     elif needs_plan:
         plan = _load_json(plan_path, "plan")
     else:
@@ -354,12 +469,19 @@ def process_folder(
 
     if "subtitles" in stages:
         ass_path = build_ass_subtitles(plan, ass_path, cfg)
+        _write_stage_state(out_dir, subtitles=_subtitle_fingerprint(plan, cfg))
     elif "render" in stages and not ass_path.exists():
         raise FileNotFoundError(f"Missing subtitles: {ass_path}. Run --from subtitles first.")
 
     if "render" in stages:
         video_path, cover_path = render_video(
             plan, scene_paths, ass_path, audio_path, out_dir, cfg, scene_clips=scene_clips
+        )
+        _write_stage_state(
+            out_dir,
+            render=_render_fingerprint(
+                plan, scene_paths, ass_path, audio_path, scene_clips, out_dir, cfg
+            ),
         )
         done_marker.write_text(datetime.now().isoformat(), encoding="utf-8")
         print(f"=== Done: {video_path} | {cover_path} ===\n")

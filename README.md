@@ -74,6 +74,7 @@ Run manually:
 ```
 
 `--from` and `--only` take `align`, `plan`, `images`, `clips`, `subtitles`, or `render`. The first unchanged run after an upgrade records prompt fingerprints for existing scenes and leaves those files in place.
+Alignment, planning, subtitles, and rendering also track their input fingerprints in `stage_fingerprints.json`; a changed source or setting refreshes only the affected stages and their downstream outputs.
 
 Outputs are written to `output/YYYY-MM-DD/`:
 - `aligned.json` — cached forced-alignment timestamps
@@ -82,6 +83,7 @@ Outputs are written to `output/YYYY-MM-DD/`:
 - `clips/scene_001.mp4 ...` — optional image-to-video clips (`clips/manifest.json`)
 - `bilingual.ass` — editable Douyin-safe bilingual subtitles
 - `video.mp4` — final `1080×1920` Douyin video
+- `stage_fingerprints.json` — cached inputs for alignment, planning, subtitles, and rendering
 - `cover.jpg` — cover thumbnail with Chinese headline
 - `publish.md` — 3 title options, caption, hashtags
 
