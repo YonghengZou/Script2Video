@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -238,6 +239,99 @@ def _load_json(path: Path, label: str) -> dict:
     if not path.exists():
         raise FileNotFoundError(f"Missing {label}: {path}. Run the earlier stage first.")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def preflight(targets: List[Path], cfg: dict, args: argparse.Namespace) -> List[str]:
+    """Collect setup and input problems before any episode starts processing."""
+    problems: List[str] = []
+    for section in ("paths", "alignment", "llm", "image_gen", "video", "subtitles"):
+        if not isinstance(cfg.get(section), dict):
+            problems.append(f"config.yaml: missing or invalid '{section}' section")
+    if problems:
+        return problems
+    for key in ("input_dir", "output_dir", "logs_dir"):
+        if not isinstance(cfg["paths"].get(key), str) or not cfg["paths"][key].strip():
+            problems.append(f"config.yaml: paths.{key} must be a non-empty path")
+    if str(cfg["llm"].get("provider", "gemini")).lower() != "gemini":
+        problems.append(f"config.yaml: unsupported llm.provider '{cfg['llm'].get('provider')}'")
+    if str(cfg["image_gen"].get("provider", "cloudflare")).lower() not in {"cloudflare", "siliconflow"}:
+        problems.append(f"config.yaml: unsupported image_gen.provider '{cfg['image_gen'].get('provider')}'")
+    if problems:
+        return problems
+
+    stages = stages_to_run(args.from_stage, args.only_stage)
+    if "align" in stages:
+        for tool in ("ffprobe",):
+            if shutil.which(tool) is None:
+                problems.append(f"Required executable '{tool}' was not found on PATH (install FFmpeg).")
+    if "render" in stages and shutil.which("ffmpeg") is None:
+        problems.append("Required executable 'ffmpeg' was not found on PATH (install FFmpeg).")
+
+    for job_dir in targets:
+        audio_path, script_path = _find_inputs(job_dir)
+        if audio_path is None:
+            problems.append(f"{job_dir}: no audio file found (expected one of {', '.join(AUDIO_EXTS)}).")
+        if script_path is None:
+            problems.append(f"{job_dir}: no script file found (expected script.txt or script.md).")
+        elif not script_path.read_text(encoding="utf-8", errors="replace").strip():
+            problems.append(f"{script_path}: script is empty.")
+        if args.dry_run or args.only_stage == "render":
+            continue
+
+        out_dir = resolve_project_path(cfg["paths"]["output_dir"]) / job_dir.name
+        state = _read_stage_state(out_dir)
+        plan_path = out_dir / "plan.json"
+        if args.only_stage in {"images", "clips", "subtitles"} and not plan_path.exists():
+            problems.append(f"{job_dir}: missing {plan_path}; run the plan stage first.")
+        if args.only_stage == "clips" and not (out_dir / "scenes").is_dir():
+            problems.append(f"{job_dir}: missing scene images; run the images stage first.")
+        plan = None
+        if plan_path.exists():
+            try:
+                plan = json.loads(plan_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                problems.append(f"{plan_path}: invalid cached plan JSON ({exc}).")
+
+        planning_needed = "plan" in stages
+        if planning_needed and audio_path and script_path:
+            aligned_path = out_dir / "aligned.json"
+            aligned = None
+            if aligned_path.exists():
+                try:
+                    aligned = json.loads(aligned_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as exc:
+                    problems.append(f"{aligned_path}: invalid cached alignment JSON ({exc}).")
+            align_fp = _align_fingerprint(audio_path, script_path, cfg)
+            alignment_current = aligned is not None and not args.force and state.get("align") == align_fp
+            plan_current = False
+            if alignment_current and plan is not None:
+                plan_current = state.get("plan") == _plan_fingerprint(aligned, cfg)
+            if args.force or not plan_current:
+                provider = str(cfg["llm"].get("provider", "gemini")).lower()
+                if provider == "gemini" and not os.environ.get("GEMINI_API_KEY", "").strip():
+                    problems.append(f"{job_dir}: GEMINI_API_KEY is required to create/update the plan (set it in .env).")
+
+        image_needed = "images" in stages
+        if image_needed and plan is not None and (args.force or not images_are_fresh(plan, out_dir / "scenes", cfg, plan_path=plan_path)):
+            provider = str(cfg["image_gen"].get("provider", "cloudflare")).lower()
+            required = {"cloudflare": ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"), "siliconflow": ("SILICONFLOW_API_KEY",)}.get(provider)
+            if required is None:
+                problems.append(f"{job_dir}: unsupported image_gen.provider '{provider}'.")
+            else:
+                for name in required:
+                    if not os.environ.get(name, "").strip():
+                        problems.append(f"{job_dir}: {name} is required for image generation (set it in .env).")
+
+        if "clips" in stages and not args.force and plan is not None:
+            clips_dir = out_dir / "clips"
+            if not clips_are_fresh(plan, out_dir / "scenes", clips_dir, cfg):
+                vcfg = cfg.get("video_gen", {})
+                enabled = vcfg.get("enabled", "auto")
+                if enabled is True or (str(enabled).lower() == "auto" and os.environ.get("ZHIPU_API_KEY", "").strip()):
+                    if str(vcfg.get("provider", "zhipu")).lower() == "zhipu" and not os.environ.get("ZHIPU_API_KEY", "").strip():
+                        problems.append(f"{job_dir}: ZHIPU_API_KEY is required for video generation (set it in .env).")
+
+    return problems
 
 
 def _align_fingerprint(audio_path: Path, script_path: Path, cfg: dict) -> str:
@@ -538,6 +632,13 @@ def main(argv: List[str] | None = None) -> int:
     if not targets:
         print(f"No job folders found under {input_root}")
         return 0
+
+    problems = preflight(targets, cfg, args)
+    if problems:
+        print("Preflight found problems; no episodes were started:", file=sys.stderr)
+        for problem in problems:
+            print(f"  - {problem}", file=sys.stderr)
+        return 2
 
     failures = 0
     for job_dir in targets:
