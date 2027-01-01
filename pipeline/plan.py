@@ -20,6 +20,8 @@ def _build_prompt(aligned: Dict[str, Any], cfg: Dict[str, Any]) -> str:
     min_s = float(sb.get("scene_min_sec", 6.5))
     max_s = float(sb.get("scene_max_sec", 10.5))
     style = sb.get("style_preset", "").strip()
+    mood = sb.get("mood_preset", "").strip()
+    negative = sb.get("negative_guidance", "").strip()
     total_dur = float(aligned["audio_duration_sec"])
     cues_compact = [
         {"id": c["id"], "start": c["start"], "end": c["end"], "en": c["text"]}
@@ -27,7 +29,7 @@ def _build_prompt(aligned: Dict[str, Any], cfg: Dict[str, Any]) -> str:
     ]
 
     return f"""Given the English voiceover script and its timestamped subtitle cues (total duration: {total_dur:.1f}s), produce:
-1. A cohesive visual color palette accent matching the topic, plus one `bgm_mood` chosen from: {", ".join(DEFAULT_BGM_MOODS)}.
+1. A cohesive, lively visual color palette accent matching the topic — favor bright/light neutrals and at least one warm accent; do NOT make black/obsidian or another dark color the dominant tone. Plus one `bgm_mood` chosen from: {", ".join(DEFAULT_BGM_MOODS)}.
 2. A punchy Chinese cover headline (4-10 Chinese characters) and a short Chinese top-hook title (6-14 Chinese characters) for Douyin.
 3. A Douyin publishing kit:
    - 3 punchy hook title options
@@ -38,9 +40,14 @@ def _build_prompt(aligned: Dict[str, Any], cfg: Dict[str, Any]) -> str:
    - Each scene should span roughly {min_s:.1f}–{max_s:.1f} seconds.
    - Alternate motion among: "zoom_in", "zoom_out", "pan_left", "pan_right".
    - Each visual_prompt describes a concrete, memorable, magazine-cover-worthy visual metaphor in English for the scene (subject, framing, lighting, mood, depth). Favor ONE crisp focal subject over crowded multi-figure scenes so generated anatomy and geometry stay sharp. The global style below will be prepended automatically, so focus on the unique subject and composition of THAT scene.
+   - Keep every scene aligned with the Global mood preset: uplifting, hopeful and human-friendly. Prefer bright even lighting with warm key light; show people, nature, everyday life or collaborative engineering whenever it fits the story. Do NOT use ominous or dystopian metaphors (dark voids, storms, harsh spotlights, sinister machines, threatening robots, disaster or horror imagery) unless the script explicitly calls for them.
    - STRICT RULE: never include text, letters, numbers, words, UI screenshots, charts with labels, logos, or watermarks in visual_prompt.
 
 Global style preset: {style}
+
+Global mood preset: {mood}
+
+Negative guidance (never depict any of these): {negative}
 
 Full script context:
 \"\"\"{aligned['script']}\"\"\"
@@ -50,7 +57,7 @@ Subtitle cues:
 
 Return EXACTLY this JSON schema:
 {{
-  "topic_palette": "short palette accent description, e.g. deep slate blue, warm amber highlights, brushed silver",
+  "topic_palette": "short palette accent description, e.g. sunlit cerulean blue, warm golden highlights, soft daylight white",
   "bgm_mood": "tech_minimal",
   "cover_headline_cn": "string",
   "hook_title_cn": "string",
@@ -149,7 +156,7 @@ def _normalize_plan(raw: Dict[str, Any], aligned: Dict[str, Any]) -> Dict[str, A
 
     return {
         "audio_duration_sec": round(total_dur, 3),
-        "topic_palette": str(raw.get("topic_palette", "deep midnight slate, warm amber glow, crisp silver")).strip(),
+        "topic_palette": str(raw.get("topic_palette", "sunlit cerulean blue, warm golden highlights, soft daylight white")).strip(),
         "bgm_mood": bgm_mood,
         "cover_headline_cn": str(raw.get("cover_headline_cn", "")).strip(),
         "hook_title_cn": str(raw.get("hook_title_cn", "")).strip(),

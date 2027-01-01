@@ -12,12 +12,14 @@ from pipeline.providers.image_gen import generate_image
 def _compose_prompt(scene: Dict[str, Any], plan: Dict[str, Any], cfg: Dict[str, Any]) -> str:
     sb = cfg.get("storyboard", {})
     style_preset = sb.get("style_preset", "").strip()
+    mood_preset = sb.get("mood_preset", "").strip()
     palette = plan.get("topic_palette", "").strip()
     subject = scene["visual_prompt"].strip()
-    parts = [style_preset]
+    parts = [style_preset, f"Scene subject and composition: {subject}"]
+    if mood_preset:
+        parts.append(f"Overall mood: {mood_preset}")
     if palette:
         parts.append(f"Cohesive color palette: {palette}")
-    parts.append(f"Scene subject and composition: {subject}")
     return ". ".join(p.rstrip(".") for p in parts if p) + "."
 
 
@@ -31,6 +33,7 @@ def run_image_generation(
     scenes_dir.mkdir(parents=True, exist_ok=True)
     img_cfg = cfg.get("image_gen", {})
     concurrency = max(1, int(img_cfg.get("concurrency", 2)))
+    negative_prompt = str(cfg.get("storyboard", {}).get("negative_guidance", "")).strip() or None
 
     tasks: List[Tuple[int, str, Path]] = []
     paths: List[Path] = []
@@ -54,7 +57,7 @@ def run_image_generation(
     errors: List[str] = []
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         future_map = {
-            pool.submit(generate_image, prompt, out_path, img_cfg): (idx, out_path)
+            pool.submit(generate_image, prompt, out_path, img_cfg, negative_prompt): (idx, out_path)
             for idx, prompt, out_path in tasks
         }
         for fut in as_completed(future_map):
