@@ -48,6 +48,11 @@ def _build_prompt(aligned: Dict[str, Any], cfg: Dict[str, Any]) -> str:
 4. Natural, concise Simplified Chinese translations for EVERY subtitle cue ID (1..{len(cues_compact)}), aiming for <=15 visual characters per line (Latin/numbers count half-width) where possible so mobile captions stay punchy and readable. Keep technical terminology and proper names consistent across the entire script.
 5. A sequential storyboard of scenes covering ALL cues from 1 to {len(cues_compact)} continuously with NO gaps or overlaps:
    - Each scene should span roughly {min_s:.1f}–{max_s:.1f} seconds.
+   - Audience: general Chinese Douyin viewers with no specialist background. Use only claims supported by the script.
+   - Open on the most surprising existing claim, question, or real-world consequence. Make the first visual immediately understandable; avoid a generic laboratory establishing shot.
+   - Shape the sequence as hook → why it matters → concrete example or evidence → clear takeaway. Choose the strongest opening and payoff already present in the narration; do not invent facts, outcomes, or spoken lines.
+   - Prefer specific actions and recognizable situations over decorative technology metaphors. Keep the recurring visual anchor present as a supporting motif, varying its prominence so each scene's subject stays clear.
+   - Keep each scene focused on one idea. When the narration changes idea, change the visual action or composition too.
    - Plan the scenes as one visual story with a clear opening, development and payoff, not as standalone illustrations.
    - First define one simple recurring visual anchor as a concise, concrete description. Prefer a distinctive object with stable traits (shape, material, and color); use a recurring person only when that person is central to the story.
    - Carry the same anchor through every scene. Repeat its defining traits in each `visual_prompt`, while changing what it is doing or what it means as the narration progresses. Do not replace it with a new symbol halfway through.

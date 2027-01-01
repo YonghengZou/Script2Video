@@ -5,7 +5,9 @@ Usage:
     python run_daily.py                     # process all pending folders in input/
     python run_daily.py --date 2026-12-27   # process a single date folder
     python run_daily.py --date 2026-12-27 --dry-run  # 0 API calls, fast ~12s preview
-    python run_daily.py --force             # re-run cached stages even if .done exists
+    python run_daily.py --date 2026-12-27 --from subtitles  # captions + video only
+    python run_daily.py --date 2026-12-27 --only render     # re-encode existing assets
+    python run_daily.py --force             # ignore caches for the stages that run
 """
 
 from __future__ import annotations
@@ -24,11 +26,23 @@ from PIL import Image, ImageDraw
 
 from pipeline.align import run_alignment
 from pipeline.config import load_config, resolve_project_path
-from pipeline.images import run_image_generation
+from pipeline.images import (
+    images_are_fresh,
+    require_scene_images,
+    run_image_generation,
+    seed_legacy_image_manifest,
+)
 from pipeline.plan import run_planning
 from pipeline.render import render_video
 from pipeline.subtitles import build_ass_subtitles
-from pipeline.videos import run_video_generation
+from pipeline.videos import (
+    clips_are_fresh,
+    load_cached_clips,
+    run_video_generation,
+    seed_legacy_clip_manifest,
+)
+
+STAGES = ("align", "plan", "images", "clips", "subtitles", "render")
 
 AUDIO_EXTS = (".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg")
 DRY_RUN_SECONDS = 12.0
@@ -201,17 +215,72 @@ def _build_dry_run_plan(
     return preview_plan, scene_paths
 
 
+def stages_to_run(
+    from_stage: str | None = None,
+    only_stage: str | None = None,
+) -> Tuple[str, ...]:
+    """Stages to execute, from an optional start stage or a single stage."""
+    if from_stage and only_stage:
+        raise ValueError("Pass only one of --from and --only.")
+    if only_stage:
+        if only_stage not in STAGES:
+            raise ValueError(f"Unknown stage: {only_stage}. Choose from {', '.join(STAGES)}.")
+        return (only_stage,)
+    if from_stage:
+        if from_stage not in STAGES:
+            raise ValueError(f"Unknown stage: {from_stage}. Choose from {', '.join(STAGES)}.")
+        return STAGES[STAGES.index(from_stage) :]
+    return STAGES
+
+
+def _load_json(path: Path, label: str) -> dict:
+    if not path.exists():
+        raise FileNotFoundError(f"Missing {label}: {path}. Run the earlier stage first.")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def episode_is_finished(out_dir: Path, cfg: dict) -> bool:
+    """True when a full render is still current with plan.json and scene fingerprints."""
+    done_marker = out_dir / ".done"
+    plan_path = out_dir / "plan.json"
+    video_path = out_dir / "video.mp4"
+    if not done_marker.exists() or not plan_path.exists() or not video_path.exists():
+        return False
+    if plan_path.stat().st_mtime > done_marker.stat().st_mtime:
+        return False
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    scenes_dir = out_dir / "scenes"
+    if not images_are_fresh(plan, scenes_dir, cfg, plan_path=plan_path):
+        return False
+    if not clips_are_fresh(plan, scenes_dir, out_dir / "clips", cfg):
+        return False
+    return True
+
+
 def process_folder(
     job_dir: Path,
     out_dir: Path,
     cfg: dict,
     force: bool = False,
     dry_run: bool = False,
+    from_stage: str | None = None,
+    only_stage: str | None = None,
 ) -> None:
+    stages = stages_to_run(from_stage, only_stage)
+    explicit = from_stage is not None or only_stage is not None
     done_marker = out_dir / ".done"
-    if done_marker.exists() and not force and not dry_run:
-        print(f"[skip] {job_dir.name} already finished ({done_marker})")
-        return
+    plan_path = out_dir / "plan.json"
+
+    if dry_run and explicit:
+        raise ValueError("--dry-run cannot be combined with --from or --only.")
+
+    if not force and not dry_run and not explicit:
+        if plan_path.exists():
+            seed_legacy_image_manifest(plan_path, out_dir / "scenes", cfg)
+            seed_legacy_clip_manifest(plan_path, out_dir / "scenes", out_dir / "clips", cfg)
+        if episode_is_finished(out_dir, cfg):
+            print(f"[skip] {job_dir.name} already finished ({done_marker})")
+            return
 
     audio_path, script_path = _find_inputs(job_dir)
     if not audio_path or not script_path:
@@ -220,14 +289,11 @@ def process_folder(
         )
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    mode_tag = " [DRY RUN]" if dry_run else ""
-    print(f"\n=== Processing {job_dir.name}{mode_tag} ===")
-    print(f"  audio : {audio_path.name}")
-    print(f"  script: {script_path.name}")
-
-    aligned = run_alignment(audio_path, script_path, out_dir / "aligned.json", cfg, force=force)
-
     if dry_run:
+        print(f"\n=== Processing {job_dir.name} [DRY RUN] ===")
+        print(f"  audio : {audio_path.name}")
+        print(f"  script: {script_path.name}")
+        aligned = run_alignment(audio_path, script_path, out_dir / "aligned.json", cfg, force=force)
         preview_dir = out_dir / "preview"
         preview_dir.mkdir(parents=True, exist_ok=True)
         preview_plan, scene_paths = _build_dry_run_plan(
@@ -243,32 +309,95 @@ def process_folder(
         print(f"=== Dry-run preview ready: {video_path} | {cover_path} ===\n")
         return
 
-    plan = run_planning(
-        aligned,
-        out_dir / "plan.json",
-        out_dir / "publish.md",
-        cfg,
-        force=force,
-    )
-    scene_paths = run_image_generation(plan, out_dir / "scenes", cfg, force=force)
-    scene_clips = run_video_generation(plan, scene_paths, out_dir / "clips", cfg, force=force)
-    ass_path = build_ass_subtitles(plan, out_dir / "bilingual.ass", cfg)
-    video_path, cover_path = render_video(
-        plan, scene_paths, ass_path, audio_path, out_dir, cfg, scene_clips=scene_clips
-    )
+    if done_marker.exists():
+        done_marker.unlink()
 
-    done_marker.write_text(datetime.now().isoformat(), encoding="utf-8")
-    print(f"=== Done: {video_path} | {cover_path} ===\n")
-    _notify("Script2Video Complete", f"Ready for Douyin: {job_dir.name}")
+    stage_label = f" [{', '.join(stages)}]" if explicit else ""
+    print(f"\n=== Processing {job_dir.name}{stage_label} ===")
+    print(f"  audio : {audio_path.name}")
+    print(f"  script: {script_path.name}")
+
+    aligned_path = out_dir / "aligned.json"
+    scenes_dir = out_dir / "scenes"
+    clips_dir = out_dir / "clips"
+    ass_path = out_dir / "bilingual.ass"
+    needs_plan = any(stage in stages for stage in ("images", "clips", "subtitles", "render"))
+    needs_images = any(stage in stages for stage in ("clips", "render"))
+
+    if "align" in stages:
+        aligned = run_alignment(audio_path, script_path, aligned_path, cfg, force=force)
+    elif "plan" in stages:
+        aligned = _load_json(aligned_path, "alignment")
+    else:
+        aligned = None
+
+    if "plan" in stages:
+        plan = run_planning(aligned, plan_path, out_dir / "publish.md", cfg, force=force)
+    elif needs_plan:
+        plan = _load_json(plan_path, "plan")
+    else:
+        plan = None
+
+    if "images" in stages:
+        scene_paths = run_image_generation(plan, scenes_dir, cfg, force=force, plan_path=plan_path)
+    elif needs_images:
+        scene_paths = require_scene_images(plan, scenes_dir)
+    else:
+        scene_paths = None
+
+    if "clips" in stages:
+        scene_clips = run_video_generation(plan, scene_paths, clips_dir, cfg, force=force)
+    elif "render" in stages:
+        scene_clips = load_cached_clips(plan, clips_dir, cfg)
+    else:
+        scene_clips = None
+
+    if "subtitles" in stages:
+        ass_path = build_ass_subtitles(plan, ass_path, cfg)
+    elif "render" in stages and not ass_path.exists():
+        raise FileNotFoundError(f"Missing subtitles: {ass_path}. Run --from subtitles first.")
+
+    if "render" in stages:
+        video_path, cover_path = render_video(
+            plan, scene_paths, ass_path, audio_path, out_dir, cfg, scene_clips=scene_clips
+        )
+        done_marker.write_text(datetime.now().isoformat(), encoding="utf-8")
+        print(f"=== Done: {video_path} | {cover_path} ===\n")
+        _notify("Script2Video Complete", f"Ready for Douyin: {job_dir.name}")
+        return
+
+    print(f"=== Finished stage(s): {', '.join(stages)} ===\n")
 
 
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Daily Script2Video Douyin pipeline")
     parser.add_argument("--date", help="Process only input/<date>", default=None)
     parser.add_argument("--dry-run", action="store_true", help="Zero API calls; render short ~12s preview to output/<date>/preview/")
-    parser.add_argument("--force", action="store_true", help="Ignore caches and .done marker")
+    parser.add_argument(
+        "--from",
+        dest="from_stage",
+        choices=STAGES,
+        default=None,
+        help="Run this stage and everything after it. Earlier artifacts are loaded from disk.",
+    )
+    parser.add_argument(
+        "--only",
+        dest="only_stage",
+        choices=STAGES,
+        default=None,
+        help="Run a single stage and leave the others on disk.",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Ignore caches for the stages that run. Scene images and clips still refresh from a changed prompt without this flag.",
+    )
     parser.add_argument("--config", type=Path, default=None, help="Optional path to config.yaml")
     args = parser.parse_args(argv)
+    if args.from_stage and args.only_stage:
+        parser.error("pass only one of --from and --only")
+    if args.dry_run and (args.from_stage or args.only_stage):
+        parser.error("--dry-run cannot be combined with --from or --only")
 
     cfg = load_config(args.config)
     input_root = resolve_project_path(cfg["paths"]["input_dir"])
@@ -292,7 +421,15 @@ def main(argv: List[str] | None = None) -> int:
     for job_dir in targets:
         out_dir = output_root / job_dir.name
         try:
-            process_folder(job_dir, out_dir, cfg, force=args.force, dry_run=args.dry_run)
+            process_folder(
+                job_dir,
+                out_dir,
+                cfg,
+                force=args.force,
+                dry_run=args.dry_run,
+                from_stage=args.from_stage,
+                only_stage=args.only_stage,
+            )
         except Exception as exc:  # noqa: BLE001
             failures += 1
             err_msg = f"Failed {job_dir.name}: {exc}"

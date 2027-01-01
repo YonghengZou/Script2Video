@@ -59,14 +59,27 @@ Run manually:
 .venv/bin/python run_daily.py --date 2026-12-27
 # Fast zero-API-call ~12s preview (saved under output/<date>/preview/):
 .venv/bin/python run_daily.py --date 2026-12-27 --dry-run
-# Force re-run ignoring cache/.done:
+# After editing plan.json, run again. A changed visual_prompt regenerates that
+# scene (and its clip); unchanged scenes stay cached.
+.venv/bin/python run_daily.py --date 2026-12-27
+# Rebuild captions and the video from the current plan:
+.venv/bin/python run_daily.py --date 2026-12-27 --from subtitles
+# Re-encode video.mp4 from the scenes, clips, and bilingual.ass already on disk:
+.venv/bin/python run_daily.py --date 2026-12-27 --only render
+# Ask the LLM for a new storyboard, then refresh only scenes whose prompts changed:
+.venv/bin/python run_daily.py --date 2026-12-27 --only plan --force
+.venv/bin/python run_daily.py --date 2026-12-27
+# Ignore caches for every stage that runs:
 .venv/bin/python run_daily.py --date 2026-12-27 --force
 ```
+
+`--from` and `--only` take `align`, `plan`, `images`, `clips`, `subtitles`, or `render`. The first unchanged run after an upgrade records prompt fingerprints for existing scenes and leaves those files in place.
 
 Outputs are written to `output/YYYY-MM-DD/`:
 - `aligned.json` — cached forced-alignment timestamps
 - `plan.json` — editable CN translations + scene storyboard
-- `scenes/scene_001.png ...` — cached AI illustrations
+- `scenes/scene_001.png ...` — cached AI illustrations (`scenes/manifest.json` stores each prompt fingerprint)
+- `clips/scene_001.mp4 ...` — optional image-to-video clips (`clips/manifest.json`)
 - `bilingual.ass` — editable Douyin-safe bilingual subtitles
 - `video.mp4` — final `1080×1920` Douyin video
 - `cover.jpg` — cover thumbnail with Chinese headline

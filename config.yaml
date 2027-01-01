@@ -109,8 +109,8 @@ video_gen:
   fallback_to_ken_burns: true
 
 storyboard:
-  scene_min_sec: 6.5
-  scene_max_sec: 10.5
+  scene_min_sec: 4.0
+  scene_max_sec: 6.0
   # Emotional tone for the storyboard and every generated image. Keep this upbeat
   # and human-friendly so technical topics read as progress, not threat.
   mood_preset: >-
