@@ -2,8 +2,8 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Daily pipeline converting **English audio + English voice script** into a **9:16 Douyin video** (`1080×1920`) with:
-- Editorial tech-magazine AI scene illustrations (**SiliconFlow** by default; **Cloudflare Workers AI `flux-1-schnell`** is the free-tier option)
+Zero-cost daily pipeline converting **English audio + English voice script** into a **9:16 Douyin video** (`1080×1920`) with:
+- Editorial tech-magazine AI scene illustrations (**Cloudflare Workers AI `flux-1-schnell`** free tier; optional **SiliconFlow** provider for stronger paid models)
 - **Option B framing:** blurred darkened vertical backdrop + sharp square artwork above center + subtle Ken Burns motion & crossfades
 - **Bilingual EN/CN `.ass` subtitles** positioned inside Douyin UI safe zones
 - Optional **auto-ducked background music** (drop tracks into `assets/bgm/`; stays voice-only when empty), normalized to **-14 LUFS**
@@ -39,9 +39,9 @@ Works on **macOS, Windows, and Linux** with automatic hardware detection:
    *(NVIDIA GPU users on Windows/Linux: install CUDA-enabled `torch` from https://pytorch.org/get-started/locally/ before running `alignment` on GPU.)*
 3. **Fill in `.env` (copy from `.env.example`):**
    - `GEMINI_API_KEY` — Google AI Studio free key
-   - `SILICONFLOW_API_KEY` — SiliconFlow image API key (current default provider; paid per image)
-   - `CLOUDFLARE_API_TOKEN` — optional token with **Workers AI** permission (needed for the Cloudflare provider)
-   - `CLOUDFLARE_ACCOUNT_ID` — optional Cloudflare account ID (Workers & Pages / AI → Workers AI, right sidebar)
+   - `CLOUDFLARE_API_TOKEN` — token with **Workers AI** permission
+   - `CLOUDFLARE_ACCOUNT_ID` — Cloudflare Dashboard → Workers & Pages / AI → Workers AI (right sidebar)
+   - `SILICONFLOW_API_KEY` — optional SiliconFlow image API key (paid per image)
 
 ## Daily Usage
 

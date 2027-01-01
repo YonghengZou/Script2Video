@@ -78,17 +78,13 @@ llm:
   timeout_sec: 120
 
 image_gen:
-  provider: siliconflow
-  # SiliconFlow options include Tongyi-MAI/Z-Image-Turbo, Qwen/Qwen-Image, etc.
-  model: "Tongyi-MAI/Z-Image-Turbo"
-  # Square artwork for the magazine card.
+  provider: cloudflare
+  model: "@cf/black-forest-labs/flux-1-schnell"
+  # Square artwork for the magazine card (used by FLUX.2 and SiliconFlow).
   width: 1024
   height: 1024
-  # Cloudflare-only inference steps (ignored by SiliconFlow).
-  steps: 25
-  # Keep SiliconFlow's explicit "AI生成" watermark on outputs by default.
-  # Set false only if you add your own AI-generation label to the final video.
-  watermark: true
+  # Denoising steps for FLUX.1-schnell / FLUX.2 dev (Klein fixes this at 4).
+  steps: 6
   concurrency: 2
   max_retries: 3
   timeout_sec: 180
