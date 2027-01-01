@@ -35,6 +35,7 @@ from pipeline.images import (
     seed_legacy_image_manifest,
 )
 from pipeline.plan import run_planning
+from pipeline.quality import validate_render
 from pipeline.render import render_video
 from pipeline.subtitles import build_ass_subtitles
 from pipeline.videos import (
@@ -571,6 +572,7 @@ def process_folder(
         video_path, cover_path = render_video(
             plan, scene_paths, ass_path, audio_path, out_dir, cfg, scene_clips=scene_clips
         )
+        validate_render(video_path, cover_path, float(plan["audio_duration_sec"]), cfg)
         _write_stage_state(
             out_dir,
             render=_render_fingerprint(
