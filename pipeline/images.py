@@ -14,12 +14,23 @@ def _compose_prompt(scene: Dict[str, Any], plan: Dict[str, Any], cfg: Dict[str, 
     style_preset = sb.get("style_preset", "").strip()
     mood_preset = sb.get("mood_preset", "").strip()
     palette = plan.get("topic_palette", "").strip()
+    visual_anchor = str(plan.get("visual_anchor", "")).strip()
     subject = scene["visual_prompt"].strip()
-    parts = [style_preset, f"Scene subject and composition: {subject}"]
+    parts = [style_preset]
+    if visual_anchor:
+        parts.append(
+            "Recurring visual anchor; preserve these exact identifying traits in this scene: "
+            f"{visual_anchor}"
+        )
+    parts.append(f"Scene subject and composition: {subject}")
     if mood_preset:
         parts.append(f"Overall mood: {mood_preset}")
     if palette:
         parts.append(f"Cohesive color palette: {palette}")
+    parts.append(
+        "Final visual constraint: use generic unbranded objects and settings only. Show no writing, "
+        "logos, signs, or map labels; represent maps and diagrams with abstract unlabeled shapes."
+    )
     return ". ".join(p.rstrip(".") for p in parts if p) + "."
 
 

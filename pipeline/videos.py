@@ -17,13 +17,18 @@ _MOTION_HINTS = {
 }
 
 
-def _compose_motion_prompt(scene: Dict[str, Any]) -> str:
+def _compose_motion_prompt(scene: Dict[str, Any], visual_anchor: str = "") -> str:
     explicit = str(scene.get("motion_prompt", "") or "").strip()
     if explicit:
-        return explicit
+        suffix = " Keep all objects unbranded and add no writing, logos, or map labels."
+        return f"{explicit} Preserve the recurring visual anchor: {visual_anchor}.{suffix}" if visual_anchor else f"{explicit}{suffix}"
     cam = _MOTION_HINTS.get(str(scene.get("motion", "zoom_in")), "Slow cinematic camera movement")
     visual = str(scene.get("visual_prompt", "") or "").strip().rstrip(".")
-    return f"{cam}, subtle atmospheric motion and natural lighting dynamics. {visual}."
+    anchor_note = f" Keep the recurring visual anchor visually unchanged: {visual_anchor}." if visual_anchor else ""
+    return (
+        f"{cam}, subtle atmospheric motion and natural lighting dynamics. {visual}.{anchor_note} "
+        "Keep all objects unbranded and add no writing, logos, or map labels."
+    )
 
 
 def _is_enabled(vgen_cfg: Dict[str, Any]) -> bool:
@@ -75,6 +80,7 @@ def run_video_generation(
         return {}
 
     scenes = plan["scenes"]
+    visual_anchor = str(plan.get("visual_anchor", "")).strip()
     if len(scenes) != len(scene_paths):
         raise RuntimeError(f"Mismatch: {len(scenes)} scenes vs {len(scene_paths)} image files")
 
@@ -94,7 +100,7 @@ def run_video_generation(
         if out_path.exists() and out_path.stat().st_size > 10_000 and not force:
             clips[idx] = out_path
             continue
-        tasks.append((idx, img_path, _compose_motion_prompt(sc), out_path))
+        tasks.append((idx, img_path, _compose_motion_prompt(sc, visual_anchor), out_path))
 
     if not tasks:
         print(f"  [video_gen] all {len(clips)} target clip(s) already cached")
